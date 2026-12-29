@@ -1,28 +1,11 @@
 # Mi biblioteca
 
-Lector de libros en PDF, fácil de usar: estantes, letra grande ajustable, fondo blanco, sepia o noche, marcadores, índice, búsqueda y memoria de la última página leída.
+App de lectura familiar. Cada persona entra con su nombre y un PIN de 4 números, agrega libros en PDF y sigue donde se quedó desde cualquier aparato.
 
-## Cómo abrirla
+- Página: https://digitalpro-invitaciones.github.io/BIBLIOTECA/
+- Los libros y el avance no están en este repositorio. Se guardan en un depósito privado de Supabase (proyecto `biblioteca`).
+- `config.js`: dirección del servidor. No contiene claves.
+- `servidor/`: tablas, depósito y función que se instalan en Supabase. La función `biblioteca` va con la verificación JWT desactivada, porque comprueba ella misma el nombre, el PIN y la sesión.
+- Límites del plan gratis de Supabase: 50 MB por libro y 1 GB en total. El proyecto se pausa tras una semana sin uso y se reactiva desde el panel de Supabase.
 
-Es una página web sin instalación ni compilación. Desde esta carpeta:
-
-```
-python3 -m http.server 8000
-```
-
-y abre `http://localhost:8000`. No funciona abriendo `index.html` con doble clic.
-
-## Dónde se guardan los libros
-
-- **Como artefacto de Claude:** en la nube del artefacto, y se ven en todos los aparatos de la persona.
-- **En cualquier otro sitio:** solo en el navegador de cada aparato (IndexedDB). No hay cuentas ni servidor.
-
-Este repositorio no incluye los libros personales. Solo trae un ejemplo, *La Tabla de Esmeralda*, cuyo texto latino es de dominio público.
-
-## Archivos
-
-- `index.html`, `estilo.css`: la página y su diseño.
-- `app.js`: biblioteca, guardado y lector.
-- `texto.js`: convierte las páginas del PDF en párrafos.
-- `pdf.min.js`, `pdf.worker.min.js`: [PDF.js](https://github.com/mozilla/pdf.js) 3.11.174, licencia Apache 2.0 (`LICENSE-pdfjs.txt`).
-- `libro-ejemplo/`: el libro de ejemplo y el programa que lo genera.
+No subas aquí libros con derechos de autor: este repositorio es público.

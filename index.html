@@ -3,16 +3,30 @@
 <head>
 <meta charset="utf-8">
 <title>Mi biblioteca</title>
-<meta name="claude:search" content="Biblioteca personal y lector de libros en PDF, parecido a un Kindle. Se agregan PDF, se ordenan en estantes y se leen con letra grande ajustable o como página original, con índice, marcadores, búsqueda y progreso guardado. Portadas sobre estantes negros en fondo amarillo azufre con acentos rojos.">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Alegreya:ital,wght@0,400;0,700;0,800;1,400&display=swap">
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
-<main id="casa">
+<main id="entrada" hidden>
+  <svg id="emblema" viewBox="0 0 200 260" aria-hidden="true"><path d="M0 0h200v260H0z" fill="#0f5b45"/><path d="M0 0h14v260H0z" fill="#0a4030"/><g fill="#f4c61f" transform="translate(107 120)"><circle r="34"/><path d="M37.7 -4.9L62.0 0.0L37.7 4.9z"/><path d="M36.7 9.9L48.0 19.9L32.9 19.0z"/><path d="M30.1 23.2L43.8 43.8L23.2 30.1z"/><path d="M19.0 32.9L19.9 48.0L9.9 36.7z"/><path d="M4.9 37.7L0.0 62.0L-4.9 37.7z"/><path d="M-9.9 36.7L-19.9 48.0L-19.0 32.9z"/><path d="M-23.2 30.1L-43.8 43.8L-30.1 23.2z"/><path d="M-32.9 19.0L-48.0 19.9L-36.7 9.9z"/><path d="M-37.7 4.9L-62.0 0.0L-37.7 -4.9z"/><path d="M-36.7 -9.9L-48.0 -19.9L-32.9 -19.0z"/><path d="M-30.1 -23.2L-43.8 -43.8L-23.2 -30.1z"/><path d="M-19.0 -32.9L-19.9 -48.0L-9.9 -36.7z"/><path d="M-4.9 -37.7L-0.0 -62.0L4.9 -37.7z"/><path d="M9.9 -36.7L19.9 -48.0L19.0 -32.9z"/><path d="M23.2 -30.1L43.8 -43.8L30.1 -23.2z"/><path d="M32.9 -19.0L48.0 -19.9L36.7 -9.9z"/></g><path d="M118 214a20 20 0 1 1-10-34 16 16 0 1 0 10 34z" fill="#fff"/></svg>
+  <form id="fentrada">
+    <h1>Mi biblioteca</h1>
+    <p id="ayuda">Escribe tu nombre y tu PIN.</p>
+    <label>Nombre<input id="usuario" autocomplete="username" maxlength="40" required></label>
+    <label id="lcodigo" hidden>Código de instalación<input id="codigo" autocomplete="off" maxlength="40"></label>
+    <label>PIN de 4 números<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" required></label>
+    <p id="errorentrada" role="alert"></p>
+    <button id="entrar" class="rojo">Entrar</button>
+  </form>
+</main>
+
+<main id="casa" hidden>
   <header>
     <h1>Mi biblioteca</h1>
     <button id="agregar" class="rojo">Agregar PDF</button>
+    <button id="persona" aria-haspopup="dialog"></button>
     <input type="file" id="archivo" accept="application/pdf,.pdf" multiple hidden>
   </header>
   <p id="aviso" role="status" hidden></p>
@@ -76,11 +90,22 @@
     <label>Estante<input id="festante" list="lestantes" placeholder="Alquimia, Magia, Masonería…"></label>
     <datalist id="lestantes"></datalist>
     <p id="fnota"></p>
-    <div class="fila"><button type="button" id="fborrar">Eliminar</button><span></span><button type="button" id="fsubir" hidden>Guardar en la nube</button><button type="button" id="fcancelar">Cancelar</button><button class="rojo">Guardar</button></div>
+    <div class="fila"><button type="button" id="fborrar">Eliminar</button><span></span><button type="button" id="fsubir" hidden>Guardar en la nube</button><button type="button" id="fcancelar">Cancelar</button><button class="rojo" id="fguardar">Guardar</button></div>
   </form>
+</dialog>
+<dialog id="cuenta">
+  <div class="fila"><h2 id="cnombre"></h2><span></span><button type="button" id="csalir">Salir</button><button type="button" id="ccerrar">Cerrar</button></div>
+  <p id="cmsg" role="status"></p>
+  <section id="familia" hidden>
+    <h3>Familia</h3>
+    <div id="gente"></div>
+    <form id="fcrear"><label>Agregar a alguien<input id="nnombre" placeholder="Nombre" maxlength="40" autocomplete="off" required></label><label>Su PIN<input id="npin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label><button class="rojo">Agregar</button></form>
+  </section>
+  <form id="fpin"><h3>Cambiar mi PIN</h3><label>PIN actual<input id="factual" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label><label>PIN nuevo<input id="fnuevo" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" required></label><button>Cambiar</button></form>
 </dialog>
 <div id="soltar" hidden>Suelta tus PDF aquí</div>
 
+<script src="config.js"></script>
 <script src="pdf.min.js"></script>
 <script src="texto.js"></script>
 <script src="app.js"></script>

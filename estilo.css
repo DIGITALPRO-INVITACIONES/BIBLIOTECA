@@ -92,3 +92,24 @@ dialog label input{font-weight:400;margin-top:4px}
 .item small{display:block;font-weight:700;font-size:14px}
 @media(max-width:560px){#barra strong{display:none}#barra{justify-content:space-between}#barra button{padding:0 10px;font-size:16px}.repisa{grid-template-columns:repeat(2,minmax(0,1fr))}header button{padding:0 14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- entrada y cuentas ---------- */
+#entrada{min-height:100%;display:grid;align-content:center;justify-content:center;justify-items:center;grid-template-columns:minmax(0,360px);gap:28px;padding:28px 20px}
+#emblema{height:190px;border-radius:3px 6px 6px 3px;box-shadow:8px 8px 0 #0003}
+#entrada form{width:100%}
+#entrada label,#cuenta label{display:block;font-weight:700;margin-top:14px}
+#entrada label input,#cuenta label input{font-weight:400;margin-top:4px}
+#entrada #pin{font-size:30px;letter-spacing:.5em;text-align:center;min-height:58px}
+#entrada p{margin:8px 0 0}
+#errorentrada{min-height:1.5em;font-weight:700}
+#entrar{width:100%;min-height:52px;margin-top:8px;font-size:19px}
+@media(min-width:760px){#entrada{grid-template-columns:auto 360px;align-items:center;gap:72px}#emblema{height:440px}}
+#persona{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header h1{flex:1}
+#cuenta .fila{margin:0;align-items:center}#cuenta h3{font-size:20px;margin-top:22px}
+#cmsg:not(:empty){font-weight:700}
+.pariente{display:grid;grid-template-columns:minmax(0,1fr) 110px auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:2px solid var(--ink)}
+.pariente small{grid-row:2;font-size:14px;margin-top:-6px}.pariente input,.pariente button{grid-row:1/3}
+.pariente button{padding:0 10px}
+#fcrear,#fpin{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}#fpin h3{grid-column:1/-1}
+@media(max-width:560px){header{gap:8px}header h1{font-size:27px}header button{padding:0 10px}#persona{max-width:84px}.pariente{grid-template-columns:minmax(0,1fr) auto auto}.pariente small{grid-row:auto;grid-column:1/-1}.pariente b{grid-column:1/-1}.pariente input,.pariente button{grid-row:auto}#fcrear,#fpin{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#fcrear button,#fpin button{grid-column:1/-1}}

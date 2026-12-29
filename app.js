@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const el = (t, props = {}, ...hijos) => { const e = Object.assign(document.createElement(t), props); e.append(...hijos); return e };
 const PDF = window.pdfjsLib;
 PDF.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.js', document.baseURI).href;
-const LIMITE = 32 * 1024 * 1024, BLOQUE = 8;
+const LIMITE = 50 * 1024 * 1024, BLOQUE = 8;
 const ESTANTES = ['Alquimia', 'Magia', 'Masonería'];
 const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} } };
 const sinTildes = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -24,64 +24,135 @@ const disco = async (almacen, metodo, ...a) => {
 };
 
 /* ---------- estado ---------- */
-let nube = null;              // {db, assets, uid}
-let locales = [], remotos = [], conectado = false, listo = false;
-let progreso = ls.get('progreso', {}), filtro = 'Todos', libro = null;
+let yo = null, cupo = 1e9;     // persona que entró
+let token = ls.get('token', ''), locales = [], remotos = [], conectado = false, listo = false;
+let progreso = {}, filtro = 'Todos', libro = null;
 const todos = () => [...remotos, ...locales.filter(l => !remotos.some(r => r.id === l.id))];
 const avance = l => { const p = progreso[l.id]; return p ? Math.min(100, Math.round(p.pag / l.paginas * 100)) : 0 };
 
 let relojAviso;
 function aviso(t, fijo) { $('aviso').textContent = t; $('aviso').hidden = !t; clearTimeout(relojAviso); if (t && !fijo) relojAviso = setTimeout(() => $('aviso').hidden = true, 9000) }
 
-/* ---------- nube ---------- */
-const conexion = (async () => {
-  const c = window.claude; if (!c?.use) return;
-  const [db, assets, user] = await Promise.all(['db', 'assets', 'user'].map(n => c.use(n).catch(() => null)));
-  if (!db) return;
-  nube = { db, assets, uid: await user?.id?.() ?? null };
-  const tarde = setTimeout(() => aviso('No logro conectar con tu biblioteca en la nube. Sigo intentando.', true), 10000);
-  await new Promise(ok => {
-    db.collection('books').onSnapshot(s => {
-      remotos = s.docs.map(d => ({ ...d.data(), id: d.id, nube: true }));
-      if (!s.metadata.fromCache) { clearTimeout(tarde); if (!conectado) { conectado = true; aviso('') } ok(); limpiar() }
-      pintar(); if (location.hash) abrirPorEnlace();
-    }, () => { clearTimeout(tarde); aviso('Se perdió la conexión con la nube. Recarga la página para volver a ver todos tus libros.', true); ok() });
-  });
-  if (nube.uid) nube.db.collection('data/users/' + nube.uid).onSnapshot(s => {
-    for (const d of s.docs) { const r = d.data(), m = progreso[d.id]; if (!m || (r.visto || 0) > (m.visto || 0)) progreso[d.id] = structuredClone(r) }
-    ls.set('progreso', progreso); if (!libro) pintar();
-  }, () => {});
-})().catch(() => {}).finally(() => { listo = true; pintar(); if (location.hash) abrirPorEnlace() });
+/* ---------- servidor ---------- */
+async function pedir(que, d = {}, extra = {}) {
+  let r; const mio = token;
+  try { r = await fetch(window.SERVIDOR, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ que, ...d }), ...extra }) }
+  catch { throw Object.assign(new Error('Sin conexión. Revisa tu internet.'), { red: true }) }
+  const j = await r.json().catch(() => ({ error: 'El servidor no responde. Inténtalo en un momento.' }));
+  if (r.ok) return j;
+  if (j.sesion === false && mio && mio === token) cerrarSesion();
+  throw Object.assign(new Error(j.error || 'El servidor no responde. Inténtalo en un momento.'), { estado: r.status });
+}
+const clave = n => n + ':' + yo.id;
+function empezarSesion(p) { // muestra enseguida lo último que se vio, aunque no haya internet
+  yo = p; ls.set('yo', p); progreso = ls.get(clave('progreso'), null) || {}; remotos = ls.get(clave('libros'), []); conectado = false; listo = remotos.length > 0;
+  const viejo = ls.get('progreso', null); if (viejo) { progreso = { ...viejo, ...progreso }; try { localStorage.removeItem('progreso') } catch {} }
+  $('entrada').hidden = true; $('casa').hidden = false; $('persona').textContent = p.nombre; pintar(); if (location.hash) abrirPorEnlace();
+  return actualizar();
+}
+function cerrarSesion() {
+  if (libro) cerrar(); token = ''; ls.set('token', ''); ls.set('yo', null); yo = null; remotos = []; progreso = {};
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  $('casa').hidden = true; mostrarEntrada();
+}
+let actualizando = null, cambios = 0; // cambios hechos aquí mientras llegaba una lista más vieja
+const actualizar = () => actualizando ??= (async () => {
+  const mio = token;
+  try {
+    let r, antesDe; do { antesDe = cambios; r = await pedir('todo'); if (mio !== token) return } while (antesDe !== cambios);
+    const antes = new Map(remotos.map(l => [l.id, l.portada]));
+    remotos = r.libros.map(l => ({ ...l, portada: conectado && antes.get(l.id) || l.portada, nube: true })); cupo = r.cupo; yo = r.persona; ls.set('yo', yo); $('persona').textContent = yo.nombre;
+    for (const [id, p] of Object.entries(r.progreso)) if (!progreso[id] || p.visto > (progreso[id].visto || 0)) { if (libro?.id !== id) progreso[id] = p }
+    for (const l of remotos) if (progreso[l.id]?.visto > (r.progreso[l.id]?.visto || 0)) enviarProgreso(l.id, 0);
+    ls.set(clave('progreso'), progreso); ls.set(clave('libros'), remotos); if (!conectado) aviso(''); conectado = true; limpiar();
+  } catch (e) { if (mio === token && token) aviso(e.red ? 'Sin conexión. Puedes leer los libros que ya abriste en este aparato.' : e.message, true); conectado = false }
+  finally { actualizando = null; if (yo) { listo = true; if (!libro) pintar(); if (location.hash) abrirPorEnlace() } }
+})();
+
+/* ---------- entrada ---------- */
+let empezando = false;
+async function mostrarEntrada() {
+  $('entrada').hidden = false; $('entrar').disabled = false; $('pin').value = ''; $('errorentrada').textContent = ''; $('usuario').value ||= ls.get('ultimo', '');
+  ($('usuario').value ? $('pin') : $('usuario')).focus();
+  if (!window.SERVIDOR) return $('errorentrada').textContent = 'La biblioteca todavía se está instalando. Vuelve en un rato.';
+  try { empezando = !(await pedir('estado')).lista } catch { empezando = false }
+  $('lcodigo').hidden = !empezando; $('entrar').textContent = empezando ? 'Crear mi cuenta' : 'Entrar'; $('ayuda').textContent = empezando ? 'Crea la cuenta del administrador. Elige un PIN de 4 números que nadie adivine.' : 'Escribe tu nombre y tu PIN.';
+}
+$('fentrada').onsubmit = async e => {
+  e.preventDefault(); const nombre = $('usuario').value.trim(), pin = $('pin').value; $('errorentrada').textContent = '';
+  if (!nombre || !/^\d{4}$/.test(pin)) return $('errorentrada').textContent = 'Escribe tu nombre y tus 4 números.';
+  $('entrar').disabled = true;
+  try {
+    const r = await pedir(empezando ? 'empezar' : 'entrar', { nombre, pin, codigo: $('codigo').value });
+    token = r.token; ls.set('token', token); ls.set('ultimo', r.persona.nombre); $('pin').value = $('codigo').value = ''; empezando = false; empezarSesion(r.persona);
+  } catch (e) { $('errorentrada').textContent = e.message; $('pin').value = ''; $('pin').focus() }
+  $('entrar').disabled = false;
+};
+$('pin').oninput = () => { $('pin').value = $('pin').value.replace(/\D/g, '').slice(0, 4); if ($('pin').value.length === 4 && $('usuario').value.trim() && !empezando) $('fentrada').requestSubmit() };
+
+/* ---------- mi cuenta y familia ---------- */
+$('persona').onclick = () => {
+  $('cnombre').textContent = yo.nombre; $('cmsg').textContent = ''; $('factual').value = $('fnuevo').value = ''; $('familia').hidden = !yo.admin; $('cuenta').showModal(); if (yo.admin) pintarFamilia();
+};
+$('ccerrar').onclick = () => $('cuenta').close();
+$('csalir').onclick = async () => { const t = pedir('salir').catch(() => {}); await Promise.race([t, new Promise(r => setTimeout(r, 1500))]); cerrarSesion() };
+$('fpin').onsubmit = async e => {
+  e.preventDefault(); const a = $('factual').value, n = $('fnuevo').value;
+  try { await pedir('cambiarPin', { actual: a, nuevo: n }); $('cmsg').textContent = 'Listo, tu PIN cambió.'; e.target.reset() } catch (x) { $('cmsg').textContent = x.message }
+};
+async function pintarFamilia() {
+  try {
+    const { personas } = await pedir('familia');
+    $('gente').replaceChildren(...personas.map(p => {
+      const f = el('div', { className: 'pariente' }, el('b', { textContent: p.nombre }), el('small', { textContent: p.admin ? 'Administrador' : p.libros === 1 ? '1 libro' : p.libros + ' libros' }));
+      if (p.id === yo.id) return f;
+      const pin = el('input', { type: 'text', inputMode: 'numeric', maxLength: 4, placeholder: 'PIN nuevo', autocomplete: 'off' }); pin.setAttribute('aria-label', 'PIN nuevo de ' + p.nombre);
+      const poner = el('button', { type: 'button', textContent: 'Cambiar PIN', onclick: async () => { try { await pedir('ponerPin', { id: p.id, pin: pin.value }); $('cmsg').textContent = `${p.nombre} ya puede entrar con su PIN nuevo.`; pin.value = '' } catch (x) { $('cmsg').textContent = x.message } } });
+      const quitar = el('button', { type: 'button', textContent: 'Quitar', onclick: async () => {
+        if (!quitar.dataset.seguro) { quitar.dataset.seguro = 1; quitar.textContent = 'Sí, quitar'; $('cmsg').textContent = `Se borrará la cuenta de ${p.nombre} con su avance y sus marcadores. Los libros que agregó se quedan.`; return }
+        try { await pedir('quitar', { id: p.id }); $('cmsg').textContent = `La cuenta de ${p.nombre} se quitó.`; pintarFamilia() } catch (x) { $('cmsg').textContent = x.message }
+      } });
+      f.append(pin, poner, quitar); return f;
+    }));
+  } catch (x) { $('cmsg').textContent = x.message }
+}
+$('fcrear').onsubmit = async e => {
+  e.preventDefault(); const n = $('nnombre').value.trim();
+  try { await pedir('crear', { nombre: n, pin: $('npin').value }); e.target.reset(); $('cmsg').textContent = `Listo. ${n} ya puede entrar con ese PIN.`; pintarFamilia() } catch (x) { $('cmsg').textContent = x.message }
+};
 
 async function limpiar() { // borra copias de libros eliminados desde otro aparato
+  if (!conectado) return;
   try { for (const k of await disco('archivos', 'getAllKeys')) if (!todos().some(l => l.id === k) && !subiendo.has(k)) await disco('archivos', 'delete', k) } catch {}
 }
 const subiendo = new Set();
 
 const cola = {};
-function guardarProgreso(id, ya) {
-  progreso[id].visto = Date.now(); ls.set('progreso', progreso);
-  if (!nube?.uid) return;
-  const c = cola[id] ??= { ocupado: false, t: 0 };
+function guardarProgreso(id, ya) { progreso[id].visto = Date.now(); ls.set(clave('progreso'), progreso); enviarProgreso(id, ya ? 0 : 1500) }
+function enviarProgreso(id, espera) {
+  if (!remotos.some(l => l.id === id)) return;
+  const c = cola[id] ??= { ocupado: false, t: 0 }, mio = token;
   clearTimeout(c.t);
   c.t = setTimeout(async function va() {
-    if (c.ocupado) { c.otra = true; return }
+    if (mio !== token) return; if (c.ocupado) { c.otra = true; return }
     c.ocupado = true;
-    try { if (progreso[id]) await nube.db.doc(`data/users/${nube.uid}/${id}`).set(structuredClone(progreso[id])) } catch {}
+    try { if (progreso[id]) await pedir('progreso', { libro: id, datos: progreso[id] }, { keepalive: true }) } catch {}
     c.ocupado = false; if (c.otra) { c.otra = false; va() }
-  }, ya ? 0 : 1500);
+  }, espera);
 }
 
 /* ---------- agregar libros ---------- */
 const abrirPdf = bytes => PDF.getDocument({ data: bytes, isEvalSupported: false });
+let quedaron = [];
 async function agregar(archivos) {
-  const lista = [...archivos]; let bien = 0, malos = [];
+  const lista = [...archivos]; let bien = 0, malos = []; quedaron = [];
   for (const [i, f] of lista.entries()) {
     aviso(`Agregando ${f.name}${lista.length > 1 ? ` (${i + 1} de ${lista.length})` : ''}…`, true);
     try { await agregarUno(f); bien++ } catch (e) {
       malos.push(f.name + ': ' + (e?.name === 'PasswordException' ? 'tiene contraseña; quítasela y vuelve a cargarlo' : e?.name === 'InvalidPDFException' ? 'no es un PDF válido' : e?.name === 'QuotaExceededError' ? 'no hay espacio en este aparato' : 'no se pudo abrir'));
     }
   }
+  malos = [...malos, ...quedaron].map(m => m.replace(/\.$/, ''));
   if (malos.length) aviso(malos.join('. ') + '.', true);
   else if (bien) aviso(bien === 1 ? 'Libro agregado.' : bien + ' libros agregados.');
 }
@@ -101,8 +172,7 @@ async function agregarUno(f) {
   try {
     await disco('archivos', 'put', bytes, id); await disco('libros', 'put', l, id);
     locales.push(l); pintar();
-    await Promise.race([conexion, new Promise(r => setTimeout(r, 12000))]);
-    if (nube?.assets) await subir(l, bytes).catch(() => {});
+    await subir(l, bytes).catch(e => { quedaron.push(`${l.titulo} quedó solo en este aparato: ${e.message}`) });
   } finally { subiendo.delete(id) }
 }
 const adivinar = t => { t = sinTildes(t); return /alquim|alchem|esmeralda|hermet|kybalion/.test(t) ? 'Alquimia' : /mason|logia|gran oriente/.test(t) ? 'Masonería' : /magi|grimor|conjuro|ritual/.test(t) ? 'Magia' : 'Otros' };
@@ -114,24 +184,28 @@ async function tapa(doc) {
     return c.toDataURL('image/jpeg', .8);
   } catch { return '' }
 }
+function poner(url, cuerpo, tipo, avanza) { // subida directa al depósito privado, con porcentaje
+  return new Promise((ok, mal) => {
+    const x = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('content-type', tipo); x.setRequestHeader('cache-control', 'max-age=3600');
+    if (avanza) x.upload.onprogress = e => e.lengthComputable && avanza(Math.round(e.loaded / e.total * 100));
+    x.onload = () => x.status < 300 ? ok() : mal(new Error('no se pudo subir')); x.onerror = () => mal(new Error('se cortó la conexión al subir')); x.send(cuerpo);
+  });
+}
 async function subir(l, bytes) {
-  if (l.bytes > LIMITE) throw Object.assign(new Error('grande'), { code: 'too_large' });
-  const a = await nube.assets.upload(new Blob([bytes], { type: 'application/pdf' }));
-  let port = '';
-  try {
-    if (l.tapa) { const b = atob(l.tapa.split(',')[1]); port = (await nube.assets.upload(new Blob([Uint8Array.from(b, c => c.charCodeAt(0))], { type: 'image/jpeg' }))).id }
-  } catch {}
-  const { id, tapa, nube: _, ...datos } = l;
-  try { await nube.db.doc('books/' + id).set({ ...datos, archivo: a.id, portada: port }) }
-  catch (e) { for (const x of [a.id, port]) if (x) nube.assets.delete(x).catch(() => {}); throw e }
+  if (l.bytes > LIMITE) throw new Error('pesa más de 50 MB');
+  const { id, tapa, nube: _, ...datos } = l, jpg = tapa ? new Blob([Uint8Array.from(atob(tapa.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' }) : null;
+  const u = await pedir('subir', { id, ...datos, portada: !!jpg }).catch(e => { throw new Error(e.message.replace(/\.$/, '')) });
+  await poner(u.pdf, new Blob([bytes], { type: 'application/pdf' }), 'application/pdf', n => aviso(`Guardando ${l.titulo}… ${n} %`, true));
+  if (jpg) await poner(u.jpg, jpg, 'image/jpeg').catch(() => {});
+  await pedir('confirmar', { id }); cambios++;
   await disco('libros', 'delete', id).catch(() => {});
-  if (!remotos.some(r => r.id === id)) remotos.push({ ...datos, id, archivo: a.id, portada: port, nube: true });
-  locales = locales.filter(x => x.id !== id); pintar();
+  if (!remotos.some(r => r.id === id)) remotos.push({ ...datos, id, tapa, portada: '', de: yo.nombre, mio: true, nube: true });
+  locales = locales.filter(x => x.id !== id); if (progreso[id]) enviarProgreso(id, 0); pintar();
 }
 
 /* ---------- biblioteca ---------- */
 function verTapa(l) {
-  const src = l.portada ? '/_blob/' + l.portada : l.tapa;
+  const src = l.portada || l.tapa;
   const sin = () => el('span', { className: 'tapa sin', textContent: l.titulo });
   if (!src) return sin();
   const i = el('img', { className: 'tapa', src, alt: '' }); i.onerror = () => i.replaceWith(sin()); return i;
@@ -157,7 +231,7 @@ function pintar() {
   $('estantes').replaceChildren(...grupos.flatMap(([n, g]) => [el('h2', { textContent: n }), el('div', { className: 'repisa' }, ...g.map(ficha))]));
   if (!grupos.length) $('estantes').append(el('p', { className: 'nada' }, ...(!libros.length ? (listo ? [el('b', { textContent: 'Tu estante está vacío' }), 'Toca «Agregar PDF» y elige uno o varios libros. También puedes arrastrarlos hasta aquí.'] : ['Abriendo tu biblioteca…']) : [q ? 'Ningún libro coincide con esa búsqueda.' : `Aún no hay libros en ${filtro}. Los PDF que agregues ahora quedarán en este estante.`])));
   const mb = libros.reduce((s, l) => s + (l.bytes || 0), 0) / 1048576;
-  $('espacio').textContent = libros.length ? `${libros.length} ${libros.length === 1 ? 'libro' : 'libros'}, ${mb < 10 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)} MB` : '';
+  $('espacio').textContent = libros.length ? `${libros.length} ${libros.length === 1 ? 'libro' : 'libros'}, ${mb < 10 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)} MB de ${Math.round(cupo / 1e6)}` : '';
 }
 function ficha(l) {
   const a = el('button', { className: 'abrir', onclick: () => abrir(l) }, verTapa(l)); a.setAttribute('aria-label', 'Leer ' + l.titulo);
@@ -169,47 +243,44 @@ let editando;
 function editar(l) {
   editando = l; $('ftitulo').value = l.titulo; $('fautor').value = l.autor || ''; $('festante').value = l.estante || '';
   $('fborrar').textContent = 'Eliminar'; $('fborrar').dataset.seguro = '';
-  $('fsubir').hidden = l.nube || !nube?.assets || l.bytes > LIMITE;
-  $('fnota').textContent = l.nube ? '' : l.bytes > LIMITE ? 'Pesa más de 32 MB, así que se guarda solo en este aparato. Si lo comprimes y lo cargas de nuevo, lo verás en todos.' : 'Guardado solo en este aparato.';
+  $('fsubir').hidden = l.nube || l.bytes > LIMITE;
+  const mio = !l.nube || l.mio; for (const x of ['ftitulo', 'fautor', 'festante']) $(x).disabled = !mio; $('fborrar').hidden = $('fguardar').hidden = !mio;
+  $('fnota').textContent = l.nube ? (l.de ? `Lo agregó ${l.de}.` : '') + (mio ? '' : ' Solo esa persona o el administrador puede cambiarlo.') : l.bytes > LIMITE ? 'Pesa más de 50 MB, así que se queda solo en este aparato. Si lo comprimes y lo cargas de nuevo, lo verá toda la familia.' : 'Guardado solo en este aparato.';
   $('ficha').showModal();
 }
 $('fcancelar').onclick = () => $('ficha').close();
 $('fficha').onsubmit = async () => {
   const l = editando, d = { titulo: $('ftitulo').value.trim() || l.titulo, autor: $('fautor').value.trim(), estante: $('festante').value.trim() || 'Otros' };
   try {
-    if (l.nube) await nube.db.doc('books/' + l.id).update(d);
+    if (l.nube) { await pedir('editar', { id: l.id, ...d }); cambios++ }
     else await disco('libros', 'put', { ...l, ...d }, l.id);
     Object.assign(l, d); pintar();
-  } catch { aviso('No se pudieron guardar los cambios. Inténtalo otra vez.') }
+  } catch (e) { aviso(e.message || 'No se pudieron guardar los cambios.') }
 };
 $('fsubir').onclick = async () => {
   const l = editando; $('ficha').close(); aviso('Guardando en la nube…', true);
-  try { await subir(l, await disco('archivos', 'get', l.id)); aviso('Listo. Ya puedes leerlo en todos tus aparatos.') }
-  catch (e) { aviso(e?.code === 'quota_or_state' ? 'No queda espacio en la nube. El libro sigue en este aparato.' : 'No se pudo subir. El libro sigue en este aparato.') }
+  try { await subir(l, await disco('archivos', 'get', l.id)); aviso('Listo. Ya lo puede leer toda la familia.') }
+  catch (e) { aviso(`No se pudo subir: ${e.message}. El libro sigue en este aparato.`) }
 };
 $('fborrar').onclick = async () => {
   const b = $('fborrar'), l = editando;
   if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = 'Sí, eliminar para siempre'; return }
   $('ficha').close();
   try {
-    if (l.nube) {
-      await nube.db.doc('books/' + l.id).delete();
-      for (const x of [l.archivo, l.portada]) if (x) await nube.assets?.delete(x).catch(() => {});
-      if (nube.uid) nube.db.doc(`data/users/${nube.uid}/${l.id}`).delete().catch(() => {});
-    }
+    if (l.nube) { await pedir('borrar', { id: l.id }); cambios++ }
     await disco('libros', 'delete', l.id).catch(() => {}); await disco('archivos', 'delete', l.id).catch(() => {});
-    clearTimeout(cola[l.id]?.t); delete progreso[l.id]; ls.set('progreso', progreso);
+    clearTimeout(cola[l.id]?.t); delete progreso[l.id]; ls.set(clave('progreso'), progreso);
     remotos = remotos.filter(x => x.id !== l.id); locales = locales.filter(x => x.id !== l.id); pintar(); aviso('Libro eliminado.');
-  } catch { aviso('No se pudo eliminar. Inténtalo otra vez.') }
+  } catch (e) { aviso(e.message || 'No se pudo eliminar.') }
 };
 $('agregar').onclick = () => $('archivo').click();
 $('archivo').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; $('agregar').disabled = true; await agregar(f); $('agregar').disabled = false };
 $('buscar').oninput = pintar;
 let dentro = 0;
-addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files') && !libro) { dentro++; $('soltar').hidden = false } });
+addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files') && yo && !libro) { dentro++; $('soltar').hidden = false } });
 addEventListener('dragleave', () => { if (--dentro <= 0) { dentro = 0; $('soltar').hidden = true } });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); dentro = 0; $('soltar').hidden = true; if (!libro && e.dataTransfer.files.length) agregar(e.dataTransfer.files) });
+addEventListener('drop', e => { e.preventDefault(); dentro = 0; $('soltar').hidden = true; if (yo && !libro && e.dataTransfer.files.length) agregar(e.dataTransfer.files) });
 
 /* ---------- lector ---------- */
 const aj = Object.assign({ tam: 21, tema: 'blanco', letra: 'serif', linea: '1.6', zoom: 1 }, ls.get('ajustes', {}));
@@ -220,7 +291,7 @@ const P = () => progreso[libro.id] ??= { pag: 1, modo: '', marcas: [] };
 
 async function traer(l, mio) {
   const c = await disco('archivos', 'get', l.id).catch(() => null); if (c) return c;
-  const r = await fetch('/_blob/' + l.archivo); if (!r.ok) throw new Error('blob');
+  const r = await fetch((await pedir('abrir', { id: l.id })).url); if (!r.ok) throw new Error('blob');
   const partes = []; let n = 0; const lee = r.body.getReader();
   for (;;) { const { done, value } = await lee.read(); if (done) break; partes.push(value); n += value.length; if (mio === turno) $('carga').textContent = `Descargando… ${Math.min(99, Math.round(n / l.bytes * 100))} %` }
   const b = await new Blob(partes).arrayBuffer(); disco('archivos', 'put', b, l.id).catch(() => {}); return b;
@@ -242,9 +313,10 @@ async function abrir(l) {
 function cerrar() {
   if (!libro) return; turno++; tarea?.cancel(); doc?.destroy(); doc = null;
   if (progreso[libro.id]) guardarProgreso(libro.id, true);
-  libro = null; $('lector').hidden = true; if (location.hash) location.hash = ''; pintar();
+  libro = null; $('lector').hidden = true; if (location.hash) history.replaceState(null, '', location.pathname); pintar();
 }
 function abrirPorEnlace() {
+  if (!yo) return;
   const id = location.hash.match(/^#libro-(\w+)$/)?.[1];
   if (!id) return cerrar(); if (libro?.id === id) return;
   const l = todos().find(x => x.id === id); if (l) abrir(l);
@@ -265,7 +337,7 @@ async function irA(n, seg, r) {
   const mio = turno; n = Math.max(1, Math.min(doc.numPages, n || 1));
   if (modo === 'pagina') { pag = n; await dibujar(); return mio === turno && marcarLugar() }
   await cargarBloque(Math.floor((n - 1) / BLOQUE)); if (mio !== turno) return;
-  let i = seg != null && segs[seg]?.p === n ? seg : segs.findIndex(s => s.p >= n);
+  let i = seg != null && segs[seg]?.p <= n && n - segs[seg].p < BLOQUE ? seg : segs.findIndex(s => s.p >= n);
   if (i < 0) i = segs.length - 1;
   const [a, b] = i < 0 ? [0, 0] : columnas(segs[i].e); mover(a + Math.round((b - a) * (r || 0)));
 }
@@ -305,7 +377,7 @@ function mover(c) {
   $('texto').style.transform = `translateX(${-col * ($('hoja').clientWidth + 40)}px)`;
   let i = segs.findIndex(s => columnas(s.e)[1] >= col); if (i < 0) i = segs.length - 1;
   const s = segs[i]; let r = 0;
-  if (s) { const [a, b] = columnas(s.e); r = b > a ? (col - a) / (b - a) : 0; pag = s.p } else pag = bloque * BLOQUE + 1;
+  if (s) { const [a, b] = columnas(s.e); r = b > a ? (col - a) / (b - a) : 0; pag = s.p; for (let j = i + 1; j < segs.length && columnas(segs[j].e)[0] <= col; j++) pag = segs[j].p } else pag = bloque * BLOQUE + 1;
   marcarLugar(Math.max(0, i), Math.max(0, r));
 }
 async function dibujar() {
@@ -412,7 +484,9 @@ $('fbusca').onsubmit = async e => {
   }
   est.textContent = n ? `Aparece en ${n >= 100 ? 'más de 100' : n} ${n === 1 ? 'página' : 'páginas'}` : 'No aparece en este libro.';
 };
-addEventListener('visibilitychange', () => { if (document.hidden && libro && progreso[libro.id]?.visto && doc) guardarProgreso(libro.id, true) });
+addEventListener('visibilitychange', () => { if (!document.hidden && yo && !libro) actualizar(); if (document.hidden && libro && progreso[libro.id]?.visto && doc) guardarProgreso(libro.id, true) });
 
-disco('libros', 'getAll').then(l => { locales = l }).catch(() => {}).finally(() => { pintar(); abrirPorEnlace() });
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+addEventListener('online', () => yo && actualizar());
+disco('libros', 'getAll').then(l => { locales = l }).catch(() => {}).finally(() => { const p = ls.get('yo', null); token && p ? empezarSesion(p) : mostrarEntrada() });
 }
